@@ -6,10 +6,8 @@ name: Build PS5
 
 on:
   push:
-    # the branch this fork works on; other branches are released deliberately
+    # the branch this fork works on; releases are published from local builds
     branches: [ yoga, PS5-Vulkan ]
-    tags:
-      - 'v*'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -71,6 +69,9 @@ jobs:
       PS5_SDL_SOURCE: ${{ github.workspace }}/ps5-deps/SDL2
       PS5_SDL2_PREFIX: ${{ github.workspace }}/ps5-deps/ps5-opengl/build/sdl2-native/sdk
       PS5_NATIVE_TOOL: ${{ github.workspace }}/ps5-deps/ps5-native-app-boilerplate/build-host/ps5-native-tool
+      PS5_RADV_ARCHIVE: ${{ github.workspace }}/ps5-deps/radv-release/lib/libvulkan_radeon.ps5.a
+      PS5_RADV_INCLUDE: ${{ github.workspace }}/ps5-deps/radv-release/include
+      PS5_PLATFORM_ARCHIVE: ${{ github.workspace }}/ps5-deps/radv-release/lib/libps5platform.a
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -82,7 +83,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 llvm-18 meson ninja-build \
-            pkg-config cmake python3 curl wget unzip zlib1g-dev
+            pkg-config cmake python3 curl wget unzip zlib1g-dev nasm
 
       # The distribution keeps the suffixed names in /usr/bin and the whole
       # toolchain, the utilities beside the compiler included, in the LLVM
@@ -103,10 +104,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.PS5_DEPS_PREFIX }}
-          key: ps5-title-deps-${{ hashFiles('scripts/ps5/title/fetch_deps.sh', 'scripts/ps5/install_sdk.sh', 'scripts/ps5/build_libmpv.sh', 'scripts/ps5/mpv/*') }}-v2
+          key: ps5-title-deps-${{ hashFiles('scripts/ps5/title/fetch_deps.sh', 'scripts/ps5/install_sdk.sh', 'scripts/ps5/build_dav1d.sh', 'scripts/ps5/build_libmpv.sh', 'scripts/ps5/mpv/*') }}-v4
 
       - name: Fetch dependency
         run: scripts/ps5/title/fetch_deps.sh "${PS5_DEPS_PREFIX}"
+
+      - name: Build libdav1d
+        run: |
+          if ! "${PS5_PAYLOAD_SDK}/bin/prospero-pkg-config" --exists dav1d; then
+            scripts/ps5/build_dav1d.sh
+          fi
 
       # The SDK ships the ffmpeg it was built with but not mpv: this installs
       # the archive the title links against.
@@ -175,7 +182,7 @@ jobs:
       # Package native title into compressed PFS (.ffpfsc) image using ps5-dump-forge
       - name: Package ffpfsc
         run: |
-          scripts/ps5/package_ffpfs.sh -i dist/PPSA99099 -o package -n "${{ needs.version.outputs.DIST_PS5 }}" -l 9
+          scripts/ps5/package_ffpfs.sh -i dist/PPSA99099 -o package -n PPSA99099 -l 9
 
       - name: Upload title folder
         uses: actions/upload-artifact@v6
@@ -186,8 +193,8 @@ jobs:
       - name: Upload ffpfsc image
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ needs.version.outputs.DIST_PS5 }}-ffpfsc
-          path: package/${{ needs.version.outputs.DIST_PS5 }}.ffpfsc
+          name: PPSA99099-ffpfsc
+          path: package/PPSA99099.ffpfsc
 
       - name: Upload zip package
         uses: actions/upload-artifact@v6
@@ -203,6 +210,6 @@ jobs:
           tag_name: ${{ needs.version.outputs.version }}
           files: |
             package/${{ needs.version.outputs.DIST_PS5 }}.zip
-            package/${{ needs.version.outputs.DIST_PS5 }}.ffpfsc
+            package/PPSA99099.ffpfsc
           fail_on_unmatched_files: false
           generate_release_notes: true

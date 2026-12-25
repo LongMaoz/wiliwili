@@ -181,7 +181,7 @@ def remove_tree(ftp, path):
         text = str(error).lower()
         if reply_code(error) == "550" and ("no such" in text or "not found" in text):
             return False
-        if reply_code(error) != "550" or ("directory not empty" not in text and "not a regular file" not in text and "is a directory" not in text):
+        if reply_code(error) != "550" or "directory not empty" not in text:
             raise
     for name in list_names(ftp, path):
         if not name or "/" in name or "\r" in name or "\n" in name:
@@ -273,15 +273,15 @@ if [[ ${action} == "deploy" && -d "${HOME}/Downloads" ]]; then
         fi
         (
             cd "${dist_dir}"
-            rm -f "${HOME}/Downloads/${title_id}.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.1.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.5.zip"
+            rm -f "${HOME}/Downloads/${title_id}.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.1.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.5.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.6.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.7.zip"
             zip -rq -X "${HOME}/Downloads/${title_id}.zip" "${title_id}"
-            cp -f "${HOME}/Downloads/${title_id}.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.5.zip"
+            cp -f "${HOME}/Downloads/${title_id}.zip" "${HOME}/Downloads/wiliwili-PS5-v1.6.0.7.zip"
             if [[ -n "${build_tag}" ]]; then
                 cp -f "${HOME}/Downloads/${title_id}.zip" "${HOME}/Downloads/wiliwili-PS5-${build_tag}.zip"
             fi
         )
         printf '==> [title] Created %s/Downloads/%s.zip\n' "${HOME}" "${title_id}"
-        printf '==> [title] Created %s/Downloads/wiliwili-PS5-v1.6.0.5.zip\n' "${HOME}"
+        printf '==> [title] Created %s/Downloads/wiliwili-PS5-v1.6.0.7.zip\n' "${HOME}"
         if [[ -n "${build_tag}" ]]; then
             printf '==> [title] Created %s/Downloads/wiliwili-PS5-%s.zip\n' "${HOME}" "${build_tag}"
         fi
@@ -289,11 +289,7 @@ if [[ ${action} == "deploy" && -d "${HOME}/Downloads" ]]; then
         # Package into ffpfsc format using ps5-dump-forge
         package_script="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/package_ffpfs.sh"
         if [[ -f "${package_script}" ]]; then
-            pkg_name=""
-            if [[ -n "${build_tag}" ]]; then
-                pkg_name="wiliwili-PS5-${build_tag}"
-            fi
-            bash "${package_script}" -i "${artifact}" -o "${HOME}/Downloads" ${pkg_name:+-n "${pkg_name}"}
+            bash "${package_script}" -i "${artifact}" -o "${HOME}/Downloads" -n "${title_id}"
         fi
     fi
 fi

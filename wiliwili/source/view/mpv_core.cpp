@@ -483,7 +483,10 @@ void MPVCore::init() {
     mpvSetOptionString(mpv, "audio-threads", "1");
     mpvSetOptionString(mpv, "demuxer-threads", "0");
     mpvSetOptionString(mpv, "vd-spawn", "no");
-    mpvSetOptionString(mpv, "sws-scaler", "fast-bilinear");
+    // Avoid fast-bilinear on PS5: FFmpeg libswscale's SWS_FAST_BILINEAR
+    // (ff_init_hscaler_mmxext) copies inline-asm templates from .text (xotext),
+    // which triggers 0xa0020328 (SYSTEM_XO_VIOLATION) on PS5's execute-only .text.
+    mpvSetOptionString(mpv, "sws-scaler", "bilinear");
     mpvSetOptionString(mpv, "sws-fast", "yes");
 #elif defined(__PSV__)
     mpvSetOptionString(mpv, "vd-lavc-threads", "4");
@@ -492,8 +495,8 @@ void MPVCore::init() {
     // Fix vo_wait_frame() cannot be wakeup
     mpvSetOptionString(mpv, "video-latency-hacks", "yes");
 #endif
-    // 过低的值可能导致部分直播流无法正确播放
-    mpvSetOptionString(mpv, "demuxer-lavf-analyzeduration", "0.4");
+    // 过低的值可能导致部分直播流无法正确播放 (如大GOP、HLS切片流等需足够探测时长)
+    mpvSetOptionString(mpv, "demuxer-lavf-analyzeduration", "1.5");
     mpvSetOptionString(mpv, "demuxer-lavf-probescore", "24");
 
     // log
@@ -857,14 +860,13 @@ void MPVCore::setFrameSize(brls::Rect r) {
     drawWidth  = (drawWidth + 15) & ~15;
     drawHeight = (drawHeight + 1) & ~1;
 
-    VideoInfo vi = this->getVideoInfo();
-    bool isHlg  = (vi.gamma == "arib-std-b67" || vi.gamma == "hlg" ||
+    bool isHlg  = (this->videoInfo.gamma == "arib-std-b67" || this->videoInfo.gamma == "hlg" ||
                    (dovi_meta.meta[0] > 0.5f && dovi_meta.meta[1] > 0.5f));
     bool isDovi = !isHlg && (
         (dovi_meta.meta[0] > 0.5f && dovi_meta.meta[1] < 0.5f) ||
-        vi.colormatrix.find("ipt") != std::string::npos ||
-        vi.codec.find("dv") != std::string::npos ||
-        vi.pixelFormat.find("dovi") != std::string::npos
+        this->videoInfo.colormatrix.find("ipt") != std::string::npos ||
+        this->videoInfo.codec.find("dv") != std::string::npos ||
+        this->videoInfo.pixelFormat.find("dovi") != std::string::npos
     );
 
     // Skip recreation if dimensions and format haven't changed
@@ -993,17 +995,25 @@ void MPVCore::draw(brls::Rect area, float alpha) {
     // The picture is put on the screen in two steps: the frame is resized to
     // the place the picture takes, and then the texture is drawn.
     stage::Marker marker("video draw");
-    VideoInfo vi        = this->getVideoInfo();
-    bool isHlg          = (vi.gamma == "arib-std-b67" || vi.gamma == "hlg" ||
-                           (dovi_meta.meta[0] > 0.5f && dovi_meta.meta[1] > 0.5f));
+    bool isHlg          = (this->videoInfo.gamma == "arib-std-b67" || this->videoInfo.gamma == "hlg"
+#ifdef MPV_SW_RENDER
+                           || (dovi_meta.meta[0] > 0.5f && dovi_meta.meta[1] > 0.5f)
+#endif
+    );
     bool isDoviProfile5 = !isHlg && (
+#ifdef MPV_SW_RENDER
         (dovi_meta.meta[0] > 0.5f && dovi_meta.meta[1] < 0.5f) ||
-        vi.colormatrix.find("ipt") != std::string::npos ||
-        vi.codec.find("dv") != std::string::npos ||
-        vi.pixelFormat.find("dovi") != std::string::npos
+#endif
+        this->videoInfo.colormatrix.find("ipt") != std::string::npos ||
+        this->videoInfo.codec.find("dv") != std::string::npos ||
+        this->videoInfo.pixelFormat.find("dovi") != std::string::npos
     );
 
-    if (!(this->rect == area) || this->is_dovi_mode != isDoviProfile5) {
+    if (!(this->rect == area)
+#ifdef MPV_SW_RENDER
+        || this->is_dovi_mode != isDoviProfile5
+#endif
+    ) {
         setFrameSize(area);
     }
 
@@ -1070,27 +1080,26 @@ void MPVCore::draw(brls::Rect area, float alpha) {
     nvgBeginPath(vg);
     nvgRect(vg, rect.getMinX(), rect.getMinY(), rect.getWidth(), rect.getHeight());
     NVGpaint videoPaint = nvgImagePattern(vg, rect.getMinX(), rect.getMinY(), rect.getWidth(), rect.getHeight(), 0, nvg_image, alpha);
-    bool isHdr = (vi.pixelFormat == "p010" ||
-                  vi.pixelFormat.find("10") != std::string::npos ||
-                  vi.gamma == "pq" ||
-                  vi.gamma == "smpte2084" ||
+    bool isHdr = (this->videoInfo.pixelFormat == "p010" ||
+                  this->videoInfo.pixelFormat.find("10") != std::string::npos ||
+                  this->videoInfo.gamma == "pq" ||
+                  this->videoInfo.gamma == "smpte2084" ||
                   isHlg ||
-                  vi.primaries == "bt.2020");
+                  this->videoInfo.primaries == "bt.2020");
     if (isHlg) {
         videoPaint.radius = 3.0f; // 触发 GPU 片段着色器 HLG BT.2100 -> PQ / SDR 电影级转换
     } else if (isDoviProfile5) {
-#if defined(PS5) && defined(BOREALIS_USE_VULKAN)
+#ifdef MPV_SW_RENDER
         nvgSetDoviMetadata(vg, &dovi_meta);
 #endif
         videoPaint.radius = 2.0f; // 触发 GPU 片段着色器 Dolby Vision Profile 5 RPU 重塑与色调映射
     } else if (isHdr) {
         videoPaint.radius = 1.0f; // 触发 GPU 片段着色器 HDR PQ BT.2020 -> SDR BT.709 电影级色调映射
     }
-#if defined(PS5) && defined(BOREALIS_USE_VULKAN)
+#ifdef MPV_SW_RENDER
     if (!isDoviProfile5) {
         nvgSetDoviMetadata(vg, nullptr);
     }
-#endif
     if (isDoviProfile5 || isHlg) {
         static int dovi_draw_log = 0;
         if (dovi_draw_log++ < 5 || (dovi_draw_log % 600 == 0)) {
@@ -1099,9 +1108,10 @@ void MPVCore::draw(brls::Rect area, float alpha) {
                 dovi_meta.meta[0], dovi_meta.meta[1], dovi_meta.meta[2],
                 dovi_meta.ycc[0][0], dovi_meta.ycc[0][1], dovi_meta.ycc[0][2],
                 dovi_meta.off[0], dovi_meta.off[1], dovi_meta.off[2],
-                vi.gamma, vi.colormatrix, vi.pixelFormat);
+                this->videoInfo.gamma, this->videoInfo.colormatrix, this->videoInfo.pixelFormat);
         }
     }
+#endif
     nvgFillPaint(vg, videoPaint);
     nvgFill(vg);
 #elif defined(BOREALIS_USE_GXM)

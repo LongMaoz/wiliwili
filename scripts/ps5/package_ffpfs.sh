@@ -27,7 +27,7 @@ OUT_DIR=""
 OUT_NAME=""
 COMPRESS_LEVEL="9"
 FORGE_BIN="${PS5_DUMP_FORGE:-}"
-DEFAULT_FORGE_VERSION="0.7.2"
+DEFAULT_FORGE_VERSION="0.6.2"
 
 usage() {
     sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
@@ -153,56 +153,29 @@ find_or_download_forge() {
     fi
     version="${tag#v}"
 
-    local download_url="" archive_name=""
-
-    # Releases from 0.7.x on ship the command line tool as a single file per
-    # platform (ps5-dump-forge-cli-<version>-<os>-<arch>); earlier ones packed
-    # it into an archive. Prefer the single file, fall back to the archive so
-    # a pinned older version still works.
-    local base="https://github.com/quer3q/ps5-dump-forge/releases/download/${tag}"
-    local cli_name=""
-    local legacy_name=""
-    local legacy_kind=""
+    local download_url=""
+    local asset_name=""
 
     if [[ "${os}" == "Darwin" ]]; then
         if [[ "${arch}" == "arm64" ]]; then
-            cli_name="ps5-dump-forge-cli-${version}-macos-arm64"
+            asset_name="ps5-dump-forge-cli-${version}-macos-arm64"
         else
-            cli_name="ps5-dump-forge-cli-${version}-macos-x86-64"
+            asset_name="ps5-dump-forge-cli-${version}-macos-x86-64"
         fi
-        legacy_name="ps5-dump-forge-${version}-macos-universal.zip"
-        legacy_kind="zip"
     elif [[ "${os}" == "Linux" ]]; then
         if [[ "${arch}" == "aarch64" || "${arch}" == "arm64" ]]; then
-            cli_name="ps5-dump-forge-cli-${version}-linux-arm64"
-            legacy_name="ps5-dump-forge-${version}-linux-arm64.tar.gz"
+            asset_name="ps5-dump-forge-cli-${version}-linux-arm64"
         else
-            cli_name="ps5-dump-forge-cli-${version}-linux-x86-64"
-            legacy_name="ps5-dump-forge-${version}-linux-x86-64.tar.gz"
+            asset_name="ps5-dump-forge-cli-${version}-linux-x86-64"
         fi
-        legacy_kind="tar.gz"
     else
         echo "Error: Unsupported OS for auto-download: ${os}. Please set PS5_DUMP_FORGE manually." >&2
         exit 1
     fi
 
-    download_url="${base}/${cli_name}"
+    download_url="https://github.com/quer3q/ps5-dump-forge/releases/download/${tag}/${asset_name}"
     echo "==> [ffpfsc] Downloading ${download_url} ..." >&2
-    if curl -fSL "${download_url}" -o "${cached_bin}.tmp"; then
-        mv -f "${cached_bin}.tmp" "${cached_bin}"
-    else
-        rm -f "${cached_bin}.tmp"
-        echo "==> [ffpfsc] ${cli_name} is not part of this release, trying ${legacy_name} ..." >&2
-        download_url="${base}/${legacy_name}"
-        echo "==> [ffpfsc] Downloading ${download_url} ..." >&2
-        curl -fSL "${download_url}" -o "${cache_dir}/${legacy_name}"
-        if [[ "${legacy_kind}" == "zip" ]]; then
-            unzip -q -o -j "${cache_dir}/${legacy_name}" "*/ps5-dump-forge" -d "${cache_dir}"
-        else
-            tar -xzf "${cache_dir}/${legacy_name}" -C "${cache_dir}" --wildcards '*/ps5-dump-forge' --strip-components=1
-        fi
-        rm -f "${cache_dir}/${legacy_name}"
-    fi
+    curl -fSL "${download_url}" -o "${cached_bin}"
 
     chmod +x "${cached_bin}"
     echo "${cached_bin}"
@@ -215,6 +188,7 @@ if [[ ! -x "${FORGE_BIN}" ]]; then
 fi
 
 TARGET_FILE="${OUT_DIR}/${OUT_NAME}.ffpfsc"
+rm -f "${TARGET_FILE}"
 echo "==> [ffpfsc] Packing '${INPUT_DIR}' into '${TARGET_FILE}' (zlib level ${COMPRESS_LEVEL}) ..."
 
 "${FORGE_BIN}" convert "${INPUT_DIR}" --to ffpfsc --inner ffpfs --level "${COMPRESS_LEVEL}" -o "${TARGET_FILE}"
