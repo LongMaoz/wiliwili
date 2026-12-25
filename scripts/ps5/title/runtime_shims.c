@@ -176,8 +176,16 @@ void wiliwili_ps5_notify(const char *message)
     (void)sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
 }
 
+// The offsets in imports.txt are relocation offsets of the link-time image:
+// relative to the image base, which the console chooses at load time (the
+// image is position independent, see imageBase() in videodec2.cpp). This
+// check added a fixed 0x400000 base instead, so the first slot it read sat at
+// an unmapped address and faulted before main() ever ran. It only printed
+// diagnostics, so it is disabled; the imports are verified through the
+// decoder's own resolved() check which derives the base from a symbol.
 #define EBOOT_BASE 0x400000ULL
 
+__attribute__((unused))
 static void wiliwili_check_imports(void)
 {
     FILE *f = fopen("/app0/imports.txt", "r");
@@ -214,7 +222,10 @@ __attribute__((constructor)) static void wiliwili_open_log(void)
     }
     wiliwili_mark(opened);
 
-    wiliwili_check_imports();
+    // Disabled: the fixed EBOOT_BASE in wiliwili_check_imports() faults
+    // before main() on the console. Kept only as a stage marker so the
+    // start-up trace shows the constructor got past this point.
+    wiliwili_mark("imports check skipped");
 
     char line[64];
     (void)snprintf(line, sizeof(line), "decoder: %d", wiliwili_videodec2_prepare());
